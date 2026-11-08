@@ -1,6 +1,6 @@
 # App de Treino (PWA)
 
-HTML/CSS/JS puro, sem build. Arquivos: `index.html`, `styles.css`, `app.js` (lógica), `program.js` (plano: séries, reps, descanso, incremento), `seed.js` (histórico inicial), `sw.js`, `manifest.webmanifest`, `icons/`.
+HTML/CSS/JS puro, sem build. Arquivos: `index.html`, `styles.css`, `app.js` (lógica), `program.js` (plano: séries, reps, descanso, incremento), `seed.js` (histórico inicial), `photos.js` (fotos da avaliação, IndexedDB), `export.js` (planilha .xlsx), `sw.js`, `manifest.webmanifest`, `icons/`.
 
 ## Publicar (precisa de HTTPS)
 Qualquer hospedagem estática serve. Ex.: GitHub Pages ou arrastar a pasta em https://app.netlify.com/drop.

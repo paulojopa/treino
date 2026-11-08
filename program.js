@@ -29,7 +29,7 @@ window.PROGRAM = {
     subtitle: 'Quadríceps · Posterior · Panturrilha',
     exercises: [
       { id: 'agachamento-hack', name: 'Agachamento Hack', sets: 4, reps: [6, 8], rest: 120, inc: 5, note: 'Prioridade do dia.' },
-      { id: 'extensora', name: 'Extensora - Cadeira Articulada', sets: 3, reps: [6, 8], rest: 90, inc: 5 },
+      { id: 'extensora', name: 'Extensora Unilateral - Cadeira Articulada', seed: 'Extensora - Cadeira Articulada', sets: 3, reps: [6, 8], rest: 90, inc: 5 },
       { id: 'flexora', name: 'Cadeira Flexora - Máquina Articulada', sets: 3, reps: [6, 8], rest: 90, inc: 5 },
       { id: 'adutor', name: 'Adutor - Polia (cabo)', seed: 'Adutor - Cadeira Articulada', sets: 3, reps: [6, 8], rest: 60, inc: 5, note: 'Trocado da cadeira articulada (que tinha plateado em 140kg) — histórico antigo é da cadeira.' },
       { id: 'panturrilha-em-pe', name: 'Panturrilha em Pé', seed: 'PANTURRILHA EM PÉ', sets: 4, reps: [12, 15], rest: 45, inc: 5, note: 'Fique na faixa de 12–15 reps.' },

@@ -27,9 +27,29 @@ let view = { name: 'home' };
 
 function defaults() {
   return {
-    version: 1, history: {}, workouts: [], measures: [], overrides: {}, active: null, timer: null,
-    settings: { warnLead: 5, sound: true, silentMode: false },
+    version: 1, history: {}, workouts: [], measures: [], overrides: {}, active: null, timer: null, running: null, fixes: [],
+    settings: { warnLead: 5, sound: true, voice: true, silentMode: false },
   };
+}
+
+// Correções de registro do histórico inicial (aplicadas também em quem já tinha o app instalado).
+const FIXES = [{
+  id: '2026-11-08-rosca-extensora',
+  changes: {
+    'rosca-barra': { 1: '18x8/20x7/20x8', 2: '19x8/20x8/20x7', 3: '20x8/22x7/22x7', 4: '22x6/22x6/22x6', 5: '22x6/22x6/22x' },
+    extensora: { 1: '35x7/35x6/35x6', 2: '35x8/37,5x7/40x6' },
+  },
+}];
+function applyFixes() {
+  for (const f of FIXES) {
+    if (S.fixes.includes(f.id)) continue;
+    for (const [id, weeks] of Object.entries(f.changes)) {
+      for (const e of S.history[id] || []) {
+        if (e.source === 'seed' && weeks[e.week]) Object.assign(e, { raw: weeks[e.week] }, parseEntry(weeks[e.week]));
+      }
+    }
+    S.fixes.push(f.id);
+  }
 }
 function save() { try { localStorage.setItem(KEY, JSON.stringify(S)); } catch (e) { toast('Erro ao salvar: ' + e.message); } }
 function load() {
@@ -38,6 +58,9 @@ function load() {
   const d = defaults();
   for (const k of Object.keys(d)) if (S[k] === undefined) S[k] = d[k];
   S.settings = { ...d.settings, ...S.settings };
+  if (S.running && !S.active) S.running = null;
+  applyFixes();
+  save();
 }
 
 /* ================= Parse do formato "pesoxreps/..." ================= */
@@ -185,6 +208,7 @@ function nextOpen(day) {
 function finishEx(id) {
   const st = exState(id);
   st.finished = true;
+  if (S.running && S.running.exId === id) { const r = runningSet(); if (r) r.s.startedAt = null; S.running = null; renderTimer(); }
   if (!S.active.startedAt) S.active.startedAt = new Date().toISOString();
   save();
   const next = nextOpen(S.active.day);
@@ -203,13 +227,14 @@ function finishWorkout(auto) {
     const st = a.ex[ex.id];
     if (!st) continue;
     if (ex.cardio) { if (st.finished) items.push({ exId: ex.id, cardio: true, minutes: st.minutes }); continue; }
-    const sets = st.sets.filter((s) => s.done && s.r != null).map((s) => ({ w: s.w || null, r: +s.r }));
+    const sets = st.sets.filter((s) => s.done && s.r != null).map((s) => ({ w: s.w || null, r: +s.r, t: s.t ?? null }));
     if (!sets.length) continue;
     const prev = realEntries(ex.id).at(-1) || null;
-    const entry = { id: uid(), week: null, date: now, raw: serialize(sets), registrado: true, source: 'app', sets, incomplete: false, note: null };
+    const dur = st.firstStart && st.lastDone ? Math.round((st.lastDone - st.firstStart) / 1000) : null;
+    const entry = { id: uid(), week: null, date: now, raw: serialize(sets), registrado: true, source: 'app', sets, dur, incomplete: false, note: null };
     (S.history[ex.id] ||= []).push(entry);
     items.push({
-      exId: ex.id, sets,
+      exId: ex.id, sets, dur,
       prev: prev ? { raw: prev.raw, label: label(prev), top: topW(prev), topReps: work(prev).reduce((t, s) => t + (s.r || 0), 0), vol: vol(prev) } : null,
     });
   }
@@ -222,26 +247,35 @@ function finishWorkout(auto) {
   }
   S.active = null;
   S.timer = null;
+  S.running = null;
+  cancelBeeps();
   releaseWake();
   save();
   renderTimer();
-  go(w ? { name: 'summary', id: w.id } : { name: 'home' });
+  go(w ?{ name: 'summary', id: w.id } : { name: 'home' });
 }
 
-/* ================= Áudio / timer ================= */
+/* ================= Áudio / voz / timer ================= */
 let actx = null;
+let speechReady = false;
+let scheduled = [];
+let beepsScheduled = false;
+let lastSpoken = null;
+
 function unlockAudio() {
-  try {
-    if (navigator.audioSession) navigator.audioSession.type = S.settings.silentMode ? 'playback' : 'ambient';
-  } catch {}
+  try { if (navigator.audioSession) navigator.audioSession.type = S.settings.silentMode ? 'playback' : 'ambient'; } catch {}
   try {
     if (!actx) actx = new (window.AudioContext || window.webkitAudioContext)();
-    if (actx.state !== 'running') actx.resume();
+    if (actx.state !== 'running') actx.resume().then(() => { if (S.timer && !beepsScheduled) scheduleBeeps(); }).catch(() => {});
   } catch {}
+  // iOS só libera a voz se a primeira fala acontecer dentro de um toque
+  if (!speechReady && 'speechSynthesis' in window) {
+    try { const u = new SpeechSynthesisUtterance(' '); u.volume = 0; speechSynthesis.speak(u); speechReady = true; } catch {}
+  }
 }
-function tone(freq, dur, when = 0, gain = 0.35, type = 'sine') {
-  if (!actx) return;
-  const t = actx.currentTime + when;
+function tone(freq, dur, when = 0, gain = 0.6, type = 'sine') {
+  if (!actx) return null;
+  const t = actx.currentTime + Math.max(0, when);
   const o = actx.createOscillator();
   const g = actx.createGain();
   o.type = type; o.frequency.value = freq;
@@ -250,31 +284,82 @@ function tone(freq, dur, when = 0, gain = 0.35, type = 'sine') {
   g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
   o.connect(g).connect(actx.destination);
   o.start(t); o.stop(t + dur + 0.05);
+  return o;
 }
-const beepWarn = () => tone(880, 0.12, 0, 0.3, 'square');
-const beepEnd = () => { tone(784, 0.16, 0, 0.45); tone(1047, 0.16, 0.18, 0.45); tone(1568, 0.5, 0.36, 0.5); };
+const beepWarn = (when = 0) => tone(1000, 0.15, when, 0.45, 'square');
+const beepEnd = (when = 0) => [tone(784, 0.18, when), tone(1047, 0.18, when + 0.2), tone(1568, 0.6, when + 0.4)];
+
+let ptVoice = null;
+function pickVoice() {
+  const vs = speechSynthesis.getVoices();
+  ptVoice = vs.find((v) => /pt[-_]BR/i.test(v.lang)) || vs.find((v) => /^pt/i.test(v.lang)) || null;
+}
+if ('speechSynthesis' in window) { pickVoice(); speechSynthesis.onvoiceschanged = pickVoice; }
+function speak(text) {
+  if (!S.settings.voice || !('speechSynthesis' in window)) return;
+  try {
+    const u = new SpeechSynthesisUtterance(text);
+    u.lang = 'pt-BR'; if (ptVoice) u.voice = ptVoice;
+    u.rate = 1.15; u.volume = 1;
+    speechSynthesis.cancel(); speechSynthesis.speak(u);
+  } catch {}
+}
+const NUMS = ['zero', 'um', 'dois', 'três', 'quatro', 'cinco', 'seis', 'sete', 'oito', 'nove', 'dez'];
+
+// Os bipes são agendados direto no relógio de áudio: tocam na hora certa mesmo se o JS atrasar.
+function cancelBeeps() {
+  for (const o of scheduled) { try { o.stop(); } catch {} }
+  scheduled = []; beepsScheduled = false;
+}
+function scheduleBeeps() {
+  cancelBeeps();
+  const t = S.timer;
+  if (!t || !S.settings.sound || !actx || actx.state !== 'running') return;
+  const now = Date.now();
+  for (let k = S.settings.warnLead; k >= 1; k--) {
+    const at = (t.endAt - k * 1000 - now) / 1000;
+    if (at >= 0) scheduled.push(beepWarn(at));
+  }
+  const atEnd = (t.endAt - now) / 1000;
+  if (atEnd >= 0) scheduled.push(...beepEnd(atEnd));
+  scheduled = scheduled.filter(Boolean);
+  beepsScheduled = true;
+}
 
 function startRest(exId) {
   const c = cfg(ALL[exId]);
   if (!c.rest) return;
   S.timer = { endAt: Date.now() + c.rest * 1000, total: c.rest, exId };
-  lastBeep = null;
+  lastSpoken = null;
+  scheduleBeeps();
   save();
   renderTimer();
 }
-let lastBeep = null;
 function tickTimer() {
+  tickSet();
   const t = S && S.timer;
   if (!t) return;
   const rem = (t.endAt - Date.now()) / 1000;
   if (rem <= 0) {
-    if (rem > -3 && S.settings.sound) beepEnd();
-    S.timer = null; save(); renderTimer();
-    if (rem > -3) { document.body.classList.add('flash'); setTimeout(() => document.body.classList.remove('flash'), 1500); toast('Descanso acabou — bora pra próxima série!'); }
+    const fresh = rem > -3;
+    if (fresh) {
+      if (S.settings.sound && !beepsScheduled) beepEnd();
+      speak('Vai! Próxima série.');
+      document.body.classList.add('flash'); setTimeout(() => document.body.classList.remove('flash'), 1500);
+      toast('Descanso acabou — bora pra próxima série!');
+    }
+    S.timer = null; scheduled = []; beepsScheduled = false;
+    save(); renderTimer();
     return;
   }
   const sec = Math.ceil(rem);
-  if (sec <= S.settings.warnLead && sec !== lastBeep) { lastBeep = sec; if (S.settings.sound) beepWarn(); }
+  if (sec <= S.settings.warnLead && sec !== lastSpoken) {
+    lastSpoken = sec;
+    if (sec - rem < 0.7) { // não fala números atrasados (ex.: voltando do segundo plano)
+      if (S.settings.sound && !beepsScheduled) beepWarn();
+      speak(NUMS[sec] || String(sec));
+    }
+  }
   const el = $timer.querySelector('.tm-time');
   if (el) {
     el.textContent = fmtClock(rem);
@@ -282,11 +367,62 @@ function tickTimer() {
     $timer.classList.toggle('warn', sec <= S.settings.warnLead);
   }
 }
+
+/* Cronômetro da série em execução */
+function runningSet() {
+  const r = S.running;
+  return r && S.active?.ex[r.exId]?.sets[r.i] ? { ...r, s: S.active.ex[r.exId].sets[r.i] } : null;
+}
+function tickSet() {
+  const r = S && runningSet();
+  if (!r) return;
+  const txt = fmtClock((Date.now() - r.s.startedAt) / 1000);
+  document.querySelectorAll('.check.running .clock, #setclock').forEach((el) => { el.textContent = txt; });
+}
+function startSet(exId, i) {
+  const st = exState(exId);
+  const s = st.sets[i];
+  if (S.timer) { S.timer = null; cancelBeeps(); }
+  const old = runningSet();
+  if (old) old.s.startedAt = null;
+  s.startedAt = Date.now();
+  S.running = { exId, i };
+  if (!st.firstStart) st.firstStart = s.startedAt;
+  if (!S.active.startedAt) S.active.startedAt = new Date().toISOString();
+  keepAwake();
+  save(); render(); renderTimer();
+}
+function stopSet() {
+  const r = runningSet();
+  if (!r) { S.running = null; return; }
+  const s = r.s;
+  if (s.r == null || s.r === 0) { toast('Preencha as reps da série.'); return; }
+  const secs = Math.round((Date.now() - s.startedAt) / 1000);
+  s.t = secs >= 3 ? secs : null;
+  s.done = true; s.startedAt = null;
+  S.active.ex[r.exId].lastDone = Date.now();
+  S.running = null;
+  startRest(r.exId);
+  save(); render();
+}
+
 function renderTimer() {
   const t = S.timer;
-  document.body.classList.toggle('has-timer', !!t);
-  if (!t) { $timer.hidden = true; $timer.innerHTML = ''; return; }
+  const r = !t && runningSet();
+  document.body.classList.toggle('has-timer', !!(t || r));
+  if (!t && !r) { $timer.hidden = true; $timer.innerHTML = ''; $timer.className = ''; return; }
   $timer.hidden = false;
+  if (r) {
+    $timer.className = 'set-mode';
+    $timer.innerHTML = `
+      <div class="tm-bar"><i style="width:100%"></i></div>
+      <div class="tm-row">
+        <div class="tm-mid"><div class="tm-time" id="setclock">${fmtClock((Date.now() - r.s.startedAt) / 1000)}</div><div class="tm-lbl">Série ${r.i + 1} em execução · ${esc(ALL[r.exId]?.name || '')}</div></div>
+        <button class="tm-btn go" data-a="set-stop">✓ Terminei</button>
+      </div>`;
+    return;
+  }
+  $timer.className = '';
   $timer.innerHTML = `
     <div class="tm-bar"><i></i></div>
     <div class="tm-row">
@@ -309,7 +445,9 @@ async function keepAwake() {
   } catch {}
 }
 function releaseWake() { try { wake?.release(); } catch {} wake = null; }
-document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') { keepAwake(); tickTimer(); } });
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'visible') { keepAwake(); if (actx && actx.state !== 'running') actx.resume().catch(() => {}); if (S.timer) scheduleBeeps(); tickTimer(); }
+});
 
 /* ================= Toast ================= */
 let toastT;
@@ -428,7 +566,12 @@ function vEx(id) {
         <input data-in="r" data-i="${i}" inputmode="numeric" value="${s.r ?? ''}" placeholder="reps">
         <button data-a="r-inc" data-i="${i}" aria-label="Mais reps">+</button>
       </div>
-      <button class="check" data-a="set-done" data-i="${i}" aria-label="Série feita">✓</button>
+      ${(() => {
+        const run = S.running && S.running.exId === id && S.running.i === i && s.startedAt;
+        if (s.done) return `<button class="check" data-a="set-tap" data-i="${i}" aria-label="Série feita">✓${s.t ? `<small>${s.t}s</small>` : ''}</button>`;
+        if (run) return `<button class="check running" data-a="set-tap" data-i="${i}" aria-label="Terminar série"><span class="clock">${fmtClock((Date.now() - s.startedAt) / 1000)}</span><small>parar</small></button>`;
+        return `<button class="check start" data-a="set-tap" data-i="${i}" aria-label="Começar série">▶</button>`;
+      })()}
     </div>`).join('');
 
   return `${header(esc(ex.name), { back: { name: 'day', day: ex.day }, sub: `${ex.day} · ${c.sets} × ${c.reps[0]}–${c.reps[1]} reps` })}
@@ -458,6 +601,11 @@ function vEx(id) {
     </details>`;
 }
 
+const fmtDur = (s) => (s >= 60 ? `${Math.floor(s / 60)}min${s % 60 ? String(s % 60).padStart(2, '0') + 's' : ''}` : `${s}s`);
+function timesLine(sets, dur) {
+  if (!sets.some((s) => s.t) && !dur) return '';
+  return `<small class="times">⏱ ${sets.map((s) => (s.t ? s.t + 's' : '—')).join(' · ')}${dur ? ` · exercício: ${fmtDur(dur)}` : ''}</small>`;
+}
 function vSummary(id) {
   const w = S.workouts.find((x) => x.id === id);
   if (!w) return vHome();
@@ -483,25 +631,27 @@ function vSummary(id) {
       ${w.items.map((it) => `<div class="row static">
         <span class="row-t"><b>${esc(ALL[it.exId]?.name || it.exId)}</b>
         <small>${it.cardio ? `${it.minutes ?? '?'} min` : esc(setsText(it.sets, ALL[it.exId]?.bodyweight))}</small>
+        ${it.cardio ? '' : timesLine(it.sets, it.dur)}
         ${it.cardio ? '' : `<small>${cmp(it)}${it.prev ? ` <span class="muted">vs ${esc(it.prev.label)}: ${esc(it.prev.raw)}</span>` : ''}</small>`}</span>
       </div>`).join('')}
     </div>
     ${view.from === 'history' ? `<div class="actions"><button class="btn ghost" data-a="del-workout" data-id="${w.id}">Apagar este treino</button></div>` : '<div class="actions"><button class="btn primary" data-a="nav" data-to=\'{"name":"home"}\'>Fechar</button></div>'}`;
 }
 
+const exportBtn = '<button class="btn sm ghost" data-a="export-xlsx">⇩ Excel</button>';
 function vHistory(tab = 'exercicios') {
   const seg = `<div class="seg">
     <button class="${tab === 'exercicios' ? 'on' : ''}" data-a="nav" data-to='{"name":"history","tab":"exercicios"}'>Exercícios</button>
     <button class="${tab === 'treinos' ? 'on' : ''}" data-a="nav" data-to='{"name":"history","tab":"treinos"}'>Treinos</button></div>`;
   if (tab === 'treinos') {
     const ws = [...S.workouts].reverse();
-    return `${header('Histórico')}${seg}
+    return `${header('Histórico', { right: exportBtn })}${seg}
       ${ws.length ? `<div class="list">${ws.map((w) => `<button class="row" data-a="open-workout" data-id="${w.id}">
         <span class="row-i tag day-${w.day.toLowerCase()}">${w.day[0]}</span>
         <span class="row-t"><b>${w.day}</b><small>${fmtDateTime(w.endedAt)} · ${w.items.filter((i) => !i.cardio).length} exercícios · ${w.items.reduce((a, i) => a + (i.sets?.length || 0), 0)} séries</small></span><span class="chev">›</span></button>`).join('')}</div>`
         : '<p class="empty">Nenhum treino registrado no app ainda. O histórico das planilhas está na aba Exercícios.</p>'}`;
   }
-  return `${header('Histórico')}${seg}
+  return `${header('Histórico', { right: exportBtn })}${seg}
     ${DAYS.map((d) => `<h2 class="sec">${d}</h2><div class="list">${PROGRAM[d].exercises.filter((e) => !e.cardio).map((ex) => {
       const h = realEntries(ex.id);
       const last = h.at(-1);
@@ -528,6 +678,7 @@ function vHistEx(id) {
         ${e.source === 'app' ? `<button class="x" data-a="del-entry" data-id="${id}" data-e="${e.id}" aria-label="Apagar">×</button>` : ''}</div>
         <div class="bar"><i style="width:${t != null ? (t / maxW) * 100 : 0}%"></i></div>
         <code>${esc(e.raw ?? '—')}</code>
+        ${timesLine(e.sets, e.dur)}
       </div>`;
     }).join('')}</div>`;
 }
@@ -562,19 +713,20 @@ function vMeasures() {
   const metric = view.metric || 'peso_kg';
   const ms = [...S.measures].sort((a, b) => b.data.localeCompare(a.data));
   const lastAlt = ms[0]?.altura_m ?? '';
-  return `${header('Medidas', { sub: 'Registre ~1x por mês' })}
+  return `${header('Medidas e fotos', { sub: 'Avaliação ~1x por mês' })}
     <section class="card">
       <div class="chips">${MFIELDS.map(([k, l]) => `<button class="chip ${k === metric ? 'on' : ''}" data-a="m-metric" data-k="${k}">${l}</button>`).join('')}</div>
       ${chart(metric)}
     </section>
     <details class="card form" ${view.openForm ? 'open' : ''}>
-      <summary>+ Nova medição</summary>
+      <summary>+ Nova avaliação</summary>
+      <p class="hint">Depois de salvar, adicione as 4 fotos (frente, costas, frente e costas fazendo muque) no cartão da avaliação.</p>
       <form id="mform">
         <label class="field"><span>Data</span><input type="date" name="data" value="${todayISO()}"></label>
         ${MFIELDS.map(([k, l, u]) => `<label class="field"><span>${l} (${u})</span><input name="${k}" inputmode="decimal"></label>`).join('')}
         <label class="field"><span>Altura (m)</span><input name="altura_m" inputmode="decimal" value="${fmt(lastAlt)}"></label>
         <label class="field wide"><span>Observação</span><input name="obs"></label>
-        <button class="btn primary" data-a="m-save" type="button">Salvar medição</button>
+        <button class="btn primary" data-a="m-save" type="button">Salvar avaliação</button>
       </form>
     </details>
     <div class="mlist">${ms.map((m, i) => {
@@ -587,6 +739,7 @@ function vMeasures() {
           return `<div><span>${l}</span><b>${fmt(v)}<small>${u}</small></b>${d ? `<em class="${d > 0 ? 'pos' : 'neg'}">${d > 0 ? '+' : ''}${fmt(d)}</em>` : ''}</div>`;
         }).join('')}</div>
         ${m.obs ? `<p class="note">${esc(m.obs)}</p>` : ''}
+        ${photoSlots(m)}
       </div>`;
     }).join('')}</div>`;
 }
@@ -597,13 +750,19 @@ function vSettings() {
     <section class="card">
       <div class="opt"><span>Aviso sonoro antes do fim do descanso</span>
         <div class="chips">${[3, 5, 10].map((n) => `<button class="chip ${st.warnLead === n ? 'on' : ''}" data-a="set-lead" data-v="${n}">${n}s</button>`).join('')}</div></div>
-      <div class="opt"><span>Sons do timer</span><button class="chip ${st.sound ? 'on' : ''}" data-a="toggle" data-k="sound">${st.sound ? 'Ligado' : 'Desligado'}</button></div>
+      <div class="opt"><span>Contagem falada<small>Fala “cinco, quatro, três…” e “Vai!” no fim do descanso.</small></span><button class="chip ${st.voice ? 'on' : ''}" data-a="toggle" data-k="voice">${st.voice ? 'Ligada' : 'Desligada'}</button></div>
+      <div class="opt"><span>Bipes do timer</span><button class="chip ${st.sound ? 'on' : ''}" data-a="toggle" data-k="sound">${st.sound ? 'Ligado' : 'Desligado'}</button></div>
       <div class="opt"><span>Tocar mesmo com o iPhone no silencioso<small>Pode pausar a música que estiver tocando. Desligado = o som mistura com a música, mas respeita a chave de silêncio.</small></span><button class="chip ${st.silentMode ? 'on' : ''}" data-a="toggle" data-k="silentMode">${st.silentMode ? 'Sim' : 'Não'}</button></div>
-      <div class="opt"><span>Testar som</span><button class="chip" data-a="test-sound">▶︎ Tocar</button></div>
+      <div class="opt"><span>Testar som e voz</span><button class="chip" data-a="test-sound">▶︎ Tocar</button></div>
     </section>
     <section class="card">
-      <h3>Backup</h3>
-      <p class="hint">Os dados ficam só neste iPhone. Exporte um backup de vez em quando (salve no Arquivos/iCloud).</p>
+      <h3>Exportar dados</h3>
+      <p class="hint">Gera uma planilha Excel (.xlsx) com todas as séries, sessões e medidas — abre no Excel, Numbers ou Google Planilhas.</p>
+      <div class="actions"><button class="btn primary" data-a="export-xlsx">Exportar planilha Excel</button></div>
+    </section>
+    <section class="card">
+      <h3>Backup do app</h3>
+      <p class="hint">Arquivo pra restaurar o app (não inclui as fotos). Os dados ficam só neste iPhone — exporte de vez em quando e salve no Arquivos/iCloud.</p>
       <div class="actions row2">
         <button class="btn" data-a="export">Exportar backup</button>
         <label class="btn">Importar backup<input type="file" accept="application/json,.json" data-in="import" hidden></label>
@@ -626,6 +785,7 @@ function render() {
     default: html = vHome();
   }
   $app.innerHTML = html;
+  hydratePhotos($app);
   const tab = ['history', 'histEx'].includes(view.name) || (view.name === 'summary' && view.from === 'history') ? 'history' : view.name === 'measures' ? 'measures' : 'home';
   $tabs.querySelectorAll('button').forEach((b) => b.classList.toggle('on', b.dataset.tab === tab));
 }
@@ -644,17 +804,14 @@ const actions = {
   'w-inc': (d) => changeW(+d.i, +1),
   'r-dec': (d) => { const s = curSets()[+d.i]; s.r = Math.max(0, (s.r ?? 0) - 1); save(); render(); },
   'r-inc': (d) => { const s = curSets()[+d.i]; s.r = (s.r ?? 0) + 1; save(); render(); },
-  'set-done': (d) => {
-    const s = curSets()[+d.i];
-    if (!s.done && (s.r == null || s.r === 0)) { toast('Preencha as reps da série.'); return; }
-    s.done = !s.done;
-    if (s.done) {
-      if (!S.active.startedAt) S.active.startedAt = new Date().toISOString();
-      startRest(view.id);
-      keepAwake();
-    }
-    save(); render();
+  'set-tap': (d) => {
+    const i = +d.i;
+    const s = curSets()[i];
+    if (s.done) { if (confirm('Desmarcar esta série?')) { s.done = false; s.t = null; save(); render(); } return; }
+    if (S.running && S.running.exId === view.id && S.running.i === i) { stopSet(); return; }
+    startSet(view.id, i);
   },
+  'set-stop': () => stopSet(),
   'add-set': () => { const ss = curSets(); const l = ss.at(-1) || { w: null, r: cfg(ALL[view.id]).reps[0] }; ss.push({ w: l.w, r: l.r, done: false }); save(); render(); },
   'del-set': () => { const ss = curSets(); if (ss.length > 1 && !ss.at(-1).done) { ss.pop(); save(); render(); } else toast('Só dá pra remover uma série não marcada.'); },
   'rest-dec': () => setOverride(view.id, 'rest', Math.max(15, cfg(ALL[view.id]).rest - 15)),
@@ -669,7 +826,7 @@ const actions = {
     finishEx(d.id);
   },
   'finish-workout': () => finishWorkout(false),
-  'discard-workout': () => { if (confirm('Descartar o treino em andamento? Nada será salvo.')) { S.active = null; S.timer = null; releaseWake(); save(); renderTimer(); go({ name: 'home' }); } },
+  'discard-workout': () => { if (confirm('Descartar o treino em andamento? Nada será salvo.')) { S.active = null; S.timer = null; S.running = null; cancelBeeps(); releaseWake(); save(); renderTimer(); go({ name: 'home' }); } },
   'del-workout': (d) => {
     if (!confirm('Apagar este treino e os registros dele no histórico?')) return;
     const w = S.workouts.find((x) => x.id === d.id);
@@ -678,9 +835,9 @@ const actions = {
     save(); go({ name: 'history', tab: 'treinos' });
   },
   'del-entry': (d) => { if (confirm('Apagar este registro?')) { S.history[d.id] = S.history[d.id].filter((e) => e.id !== d.e); save(); render(); } },
-  't-minus': () => { if (S.timer) { S.timer.endAt -= 15000; save(); tickTimer(); } },
-  't-plus': () => { if (S.timer) { S.timer.endAt += 15000; S.timer.total += 15; lastBeep = null; save(); tickTimer(); } },
-  't-skip': () => { S.timer = null; save(); renderTimer(); },
+  't-minus': () => { if (S.timer) { S.timer.endAt -= 15000; scheduleBeeps(); save(); tickTimer(); } },
+  't-plus': () => { if (S.timer) { S.timer.endAt += 15000; S.timer.total += 15; lastSpoken = null; scheduleBeeps(); save(); tickTimer(); } },
+  't-skip': () => { S.timer = null; cancelBeeps(); save(); renderTimer(); },
   'm-metric': (d) => { view.metric = d.k; render(); },
   'm-save': () => {
     const f = new FormData(document.getElementById('mform'));
@@ -689,15 +846,33 @@ const actions = {
     for (const [k] of MFIELDS) { const v = num(f.get(k)); m[k] = isNaN(v) ? null : v; if (!isNaN(v)) any = true; }
     const alt = num(f.get('altura_m')); m.altura_m = isNaN(alt) ? null : alt;
     m.obs = (f.get('obs') || '').trim() || null;
-    if (!any) { toast('Preencha pelo menos uma medida.'); return; }
-    S.measures.push(m); save(); view.openForm = false; render(); toast('Medição salva.');
+    if (!any && !confirm('Nenhuma medida preenchida. Salvar a avaliação só com a data (pra adicionar fotos)?')) return;
+    S.measures.push(m); save(); view.openForm = false; render(); toast('Avaliação salva — agora adicione as fotos.');
   },
-  'm-del': (d) => { if (confirm('Apagar esta medição?')) { S.measures = S.measures.filter((m) => m.id !== d.id); save(); render(); } },
+  'm-del': (d) => { if (confirm('Apagar esta avaliação (medidas e fotos)?')) { S.measures = S.measures.filter((m) => m.id !== d.id); Photos.delMeasure(d.id); save(); render(); } },
+  'ph-view': (d) => openViewer(d.key),
+  'vw-close': () => closeViewer(),
+  'vw-pick': (d) => setViewerKey(d.key),
+  'ph-share': () => { const k = viewerKey(); if (k) sharePhoto(k); },
+  'ph-del': async () => {
+    const k = viewerKey();
+    if (!k || !confirm('Apagar esta foto?')) return;
+    await Photos.del(k); closeViewer(); render(); toast('Foto apagada.');
+  },
   'set-lead': (d) => { S.settings.warnLead = +d.v; save(); render(); },
   toggle: (d) => { S.settings[d.k] = !S.settings[d.k]; save(); unlockAudio(); render(); },
-  'test-sound': () => { unlockAudio(); let k = 0; const t = setInterval(() => { if (++k <= 3) beepWarn(); else { beepEnd(); clearInterval(t); } }, 1000); },
+  'test-sound': () => {
+    unlockAudio();
+    let k = 3;
+    const step = () => {
+      if (k > 0) { if (S.settings.sound) beepWarn(); speak(NUMS[k]); k--; setTimeout(step, 1000); }
+      else { if (S.settings.sound) beepEnd(); speak('Vai! Próxima série.'); }
+    };
+    step();
+  },
+  'export-xlsx': () => exportXlsx(),
   export: () => exportBackup(),
-  reset: () => { if (confirm('Apagar TODOS os dados do app e voltar ao histórico inicial?')) { localStorage.removeItem(KEY); load(); renderTimer(); go({ name: 'home' }); } },
+  reset: () => { if (confirm('Apagar TODOS os dados do app e voltar ao histórico inicial?')) { localStorage.removeItem(KEY); Photos.clear(); load(); renderTimer(); go({ name: 'home' }); } },
 };
 
 function changeW(i, dir) {
@@ -746,6 +921,18 @@ document.addEventListener('change', async (e) => {
     save(); render();
   } else if (k === 'cardio-min') {
     exState(view.id).minutes = parseInt(el.value, 10) || null; save();
+  } else if (k === 'photo') {
+    const f = el.files[0];
+    const key = el.dataset.key;
+    if (!f || !key) return;
+    toast('Salvando foto…');
+    try {
+      await Photos.put(key, await resizeImage(f));
+      const inViewer = !!el.closest('#viewer');
+      render();
+      if (inViewer) openViewer(key);
+      toast('Foto salva.');
+    } catch (err) { toast('Não deu pra salvar a foto: ' + err.message); }
   } else if (k === 'import') {
     const f = el.files[0]; if (!f) return;
     try {
@@ -763,4 +950,13 @@ document.addEventListener('focusin', (e) => { if (e.target.matches('.step input'
 load();
 render();
 renderTimer();
-if ('serviceWorker' in navigator && location.protocol !== 'file:') navigator.serviceWorker.register('sw.js').catch(() => {});
+Photos.init().then(() => { if (view.name === 'measures') render(); });
+if ('serviceWorker' in navigator && location.protocol !== 'file:') {
+  const hadController = !!navigator.serviceWorker.controller;
+  navigator.serviceWorker.register('sw.js').then((reg) => {
+    document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') reg.update().catch(() => {}); });
+  }).catch(() => {});
+  // Quando sai uma versão nova, recarrega sozinho (os dados ficam salvos).
+  let reloaded = false;
+  navigator.serviceWorker.addEventListener('controllerchange', () => { if (hadController && !reloaded) { reloaded = true; location.reload(); } });
+}

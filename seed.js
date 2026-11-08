@@ -141,23 +141,23 @@ window.SEED = {
         "exercicio": "Rosca Direta com Barra",
         "historico_semanal": [
           {
-            "value": "36x8/40x7/40x8",
+            "value": "18x8/20x7/20x8",
             "registrado": true
           },
           {
-            "value": "38x8/40x8/40x7",
+            "value": "19x8/20x8/20x7",
             "registrado": true
           },
           {
-            "value": "40x8/44x7/44x7",
+            "value": "20x8/22x7/22x7",
             "registrado": true
           },
           {
-            "value": "44x6/44x6/44x6",
+            "value": "22x6/22x6/22x6",
             "registrado": true
           },
           {
-            "value": "44x6/44x6/44x",
+            "value": "22x6/22x6/22x",
             "registrado": true
           },
           {
@@ -435,11 +435,11 @@ window.SEED = {
         "exercicio": "Extensora - Cadeira Articulada",
         "historico_semanal": [
           {
-            "value": "70x7/70x6/70x6",
+            "value": "35x7/35x6/35x6",
             "registrado": true
           },
           {
-            "value": "70x8/75x7/80x6",
+            "value": "35x8/37,5x7/40x6",
             "registrado": true
           },
           {
