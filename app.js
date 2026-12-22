@@ -485,7 +485,9 @@ function header(title, { back, sub, right } = {}) {
 function vHome() {
   const a = S.active;
   const lastW = S.workouts.at(-1);
-  const nextDay = lastW ? DAYS[(DAYS.indexOf(lastW.day) + 1) % DAYS.length] : null;
+  // Se o último treino registrado é do plano anterior, parte do treino feito fora do app (START_AFTER)
+  const lastDay = lastW ? (DAYS.includes(lastW.day) ? lastW.day : window.START_AFTER) : null;
+  const nextDay = lastW ? DAYS[(DAYS.indexOf(lastDay) + 1) % DAYS.length] : null;
   const lastOf = (d) => [...S.workouts].reverse().find((w) => w.day === d);
   const now = new Date().toLocaleDateString('pt-BR', { weekday: 'long', day: 'numeric', month: 'long' });
   return `${header('Treino de hoje', { sub: now, right: `<button class="icon" data-a="nav" data-to='{"name":"settings"}' aria-label="Ajustes">⚙︎</button>` })}

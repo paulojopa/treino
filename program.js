@@ -102,3 +102,6 @@ window.ARCHIVE = {
     ],
   },
 };
+
+// Último treino do plano atual feito antes de o app passar a registrá-lo (o Paulo fez PEITO em dez/2026).
+window.START_AFTER = 'PEITO';

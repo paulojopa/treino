@@ -1,5 +1,5 @@
 // Cache do app pra funcionar offline. Ao publicar uma versão nova, troque o número do CACHE.
-const CACHE = 'treino-v3';
+const CACHE = 'treino-v4';
 const ASSETS = ['./', './index.html', './styles.css', './app.js', './program.js', './seed.js', './photos.js', './export.js', './manifest.webmanifest',
   './icons/icon-180.png', './icons/icon-192.png', './icons/icon-512.png'];
 
