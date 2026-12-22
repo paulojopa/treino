@@ -3,8 +3,16 @@
 /* ================= Utilidades ================= */
 const KEY = 'treino.v1';
 const DAYS = Object.keys(PROGRAM);
+const ARCHIVE = window.ARCHIVE || {};
+const OLD_DAYS = Object.keys(ARCHIVE);
 const ALL = {};
+for (const day of OLD_DAYS) for (const ex of ARCHIVE[day].exercises) ALL[ex.id] = { ...ex, day, archived: true };
 for (const day of DAYS) for (const ex of PROGRAM[day].exercises) ALL[ex.id] = { ...ex, day };
+// Grupos pro histórico e pra planilha: plano atual primeiro, depois o anterior.
+const HIST_GROUPS = [
+  ...DAYS.map((d) => ({ day: d, title: d, exercises: PROGRAM[d].exercises })),
+  ...OLD_DAYS.map((d) => ({ day: d, title: `${d} · treino anterior`, exercises: ARCHIVE[d].exercises })),
+];
 
 const $app = document.getElementById('app');
 const $timer = document.getElementById('timer');
@@ -58,6 +66,8 @@ function load() {
   const d = defaults();
   for (const k of Object.keys(d)) if (S[k] === undefined) S[k] = d[k];
   S.settings = { ...d.settings, ...S.settings };
+  // Treino em aberto de um plano que não existe mais (ex.: depois de trocar o plano): descarta.
+  if (S.active && !PROGRAM[S.active.day]) { S.active = null; S.timer = null; S.running = null; }
   if (S.running && !S.active) S.running = null;
   applyFixes();
   save();
@@ -97,19 +107,11 @@ function serialize(sets) {
 }
 
 function importSeed() {
-  const bySeed = {};
-  for (const ex of Object.values(ALL)) bySeed[(ex.seed || ex.name).toLowerCase()] = ex;
-  S.history = {};
-  for (const list of Object.values(SEED.historico_treino)) {
-    for (const item of list) {
-      const ex = bySeed[item.exercicio.toLowerCase()];
-      if (!ex) continue;
-      S.history[ex.id] = item.historico_semanal.map((w, i) => ({
-        id: 'seed' + i, week: i + 1, date: null, raw: w.value, registrado: w.registrado, source: 'seed', ...parseEntry(w.value),
-      }));
-    }
-  }
-  S.measures = SEED.historico_medidas.map((m) => ({ id: uid(), ...m }));
+  const seed = JSON.parse(JSON.stringify(SEED));
+  S.history = seed.history || {};
+  S.workouts = seed.workouts || [];
+  S.measures = seed.measures || [];
+  S.fixes = seed.fixes || [];
 }
 
 /* ================= Lógica de histórico / sugestão ================= */
@@ -120,17 +122,26 @@ function work(e) { const t = topW(e); return validSets(e).filter((s) => t == nul
 const vol = (e) => validSets(e).reduce((a, s) => a + (s.w || 0) * (s.r || 0), 0);
 const realEntries = (id) => (S.history[id] || []).filter((e) => e.registrado && validSets(e).length);
 const label = (e) => (e.date ? fmtDateTime(e.date) : `semana ${e.week}`);
+const repsTxt = (c) => (c.reps[0] === c.reps[1] ? `${c.reps[0]}` : `${c.reps[0]}–${c.reps[1]}`);
+const planTxt = (c) => (c.warmup ? `1 × ${c.warmup} + ` : '') + (c.plan || `${c.sets} × ${repsTxt(c)}`);
 
 function suggest(ex) {
   const c = cfg(ex);
   const [lo, hi] = c.reps;
+  const wu = c.warmup || 0; // reps da série de aquecimento (sempre a 1ª), quando o exercício tem
   const hist = realEntries(ex.id);
   const res = { sets: [], reason: '', flags: [], progress: false, hist };
   if (!hist.length) {
+    if (wu) res.sets.push({ w: null, r: wu });
     for (let i = 0; i < c.sets; i++) res.sets.push({ w: null, r: lo });
     res.reason = 'Sem histórico ainda — escolha a carga e registre.';
     return res;
   }
+  // Separa o aquecimento das séries de trabalho: só as de trabalho contam pra progressão.
+  const split = (e) => {
+    const vs = validSets(e);
+    return wu && vs.length > c.sets ? { wuSet: vs[0], main: { ...e, sets: e.sets.slice(e.sets.indexOf(vs[0]) + 1) } } : { wuSet: null, main: e };
+  };
   const last = hist.at(-1);
   let base = last;
   if (!c.bodyweight && topW(last) == null) {
@@ -141,9 +152,10 @@ function suggest(ex) {
     res.flags.push(`Último registro incompleto ("${last.raw}") — confira as séries.`);
   }
 
-  const bs = validSets(base);
-  const top = topW(base);
-  const wr = work(base).map((s) => s.r).filter((r) => r != null);
+  const { wuSet, main } = split(base);
+  const bs = validSets(main);
+  const top = topW(main);
+  const wr = work(main).map((s) => s.r).filter((r) => r != null);
   const fallbackR = wr.length ? Math.min(...wr) : lo;
   const n = Math.max(c.sets, bs.length);
   for (let i = 0; i < n; i++) {
@@ -151,8 +163,8 @@ function suggest(ex) {
     res.sets.push({ w: c.bodyweight ? (b.w || null) : (b.w ?? top), r: b.r ?? fallbackR });
   }
 
-  const two = hist.slice(-2);
-  const hit = (e) => !e.incomplete && e.sets.every((s) => !s.bad && s.r != null && s.r >= hi) && (c.bodyweight || topW(e) != null);
+  const two = hist.slice(-2).map((e) => split(e).main);
+  const hit = (e) => !e.incomplete && e.sets.length > 0 && e.sets.every((s) => !s.bad && s.r != null && s.r >= hi) && (c.bodyweight || topW(e) != null);
   if (base === last && two.length === 2 && two.every(hit) && topW(two[0]) === topW(two[1])) {
     res.progress = true;
     if (c.bodyweight) {
@@ -167,8 +179,9 @@ function suggest(ex) {
       ? 'Queda de reps entre as séries na última sessão (fadiga) → manter o mesmo peso.'
       : 'Repetir o peso da última sessão' + (wr.length && Math.min(...wr) < hi ? ` e buscar ${hi} reps em todas as séries.` : '.');
     res.sets.forEach((s) => { if (s.r != null) s.r = Math.min(hi, Math.max(lo, s.r)); });
-    if (wr.length && wr.every((r) => r < lo)) res.flags.push(`Reps abaixo da faixa alvo (${lo}–${hi}). Considere reduzir a carga pra ficar dentro da faixa.`);
+    if (wr.length && wr.every((r) => r < lo)) res.flags.push(`Reps abaixo da faixa alvo (${repsTxt(c)}). Considere reduzir a carga pra ficar dentro da faixa.`);
   }
+  if (wu) res.sets.unshift({ w: wuSet?.w ?? null, r: wu });
   return res;
 }
 
@@ -481,10 +494,11 @@ function vHome() {
     ${DAYS.map((d) => {
       const lw = lastOf(d);
       const n = PROGRAM[d].exercises.filter((e) => !e.cardio).length;
+      const hasCardio = PROGRAM[d].exercises.some((e) => e.cardio);
       return `<button class="day day-${d.toLowerCase()}" data-a="open-day" data-day="${d}">
         <span class="day-n">${d}</span>
         <span class="day-s">${PROGRAM[d].subtitle}</span>
-        <span class="day-m">${n} exercícios + cardio · ~1h15${lw ? ` · último: ${fmtDateTime(lw.endedAt)}` : ''}</span>
+        <span class="day-m">${n} exercícios${hasCardio ? ' + cardio' : ''}${lw ? ` · último: ${fmtDateTime(lw.endedAt)}` : ''}</span>
         ${d === nextDay ? '<span class="pill">próximo</span>' : ''}
       </button>`;
     }).join('')}
@@ -504,7 +518,7 @@ function vDay(day) {
       meta = `${ex.minutes} min`;
       right = st?.finished ? '<span class="ok">✓</span>' : '';
     } else {
-      meta = `${c.sets} × ${c.reps[0]}–${c.reps[1]} · ${fmtRest(c.rest)}`;
+      meta = `${planTxt(c)} · ${fmtRest(c.rest)}`;
       if (st?.finished) right = '<span class="ok">✓</span>';
       else if (st && st.sets.some((s) => s.done)) right = `<span class="prog">${st.sets.filter((s) => s.done).length}/${st.sets.length}</span>`;
       else {
@@ -574,7 +588,7 @@ function vEx(id) {
       })()}
     </div>`).join('');
 
-  return `${header(esc(ex.name), { back: { name: 'day', day: ex.day }, sub: `${ex.day} · ${c.sets} × ${c.reps[0]}–${c.reps[1]} reps` })}
+  return `${header(esc(ex.name), { back: { name: 'day', day: ex.day }, sub: `${ex.day} · ${planTxt(c)} reps` })}
     <section class="card sug ${sg.progress ? 'up' : ''}">
       <div class="sug-h">Sugestão de hoje</div>
       <div class="sug-v">${esc(setsText(sg.sets, c.bodyweight))}</div>
@@ -652,7 +666,7 @@ function vHistory(tab = 'exercicios') {
         : '<p class="empty">Nenhum treino registrado no app ainda. O histórico das planilhas está na aba Exercícios.</p>'}`;
   }
   return `${header('Histórico', { right: exportBtn })}${seg}
-    ${DAYS.map((d) => `<h2 class="sec">${d}</h2><div class="list">${PROGRAM[d].exercises.filter((e) => !e.cardio).map((ex) => {
+    ${HIST_GROUPS.map((g) => `<h2 class="sec">${g.title}</h2><div class="list">${g.exercises.filter((e) => !e.cardio).map((ex) => {
       const h = realEntries(ex.id);
       const last = h.at(-1);
       const first = h.find((e) => topW(e) != null);
@@ -668,7 +682,7 @@ function vHistEx(id) {
   const ex = ALL[id];
   const h = S.history[id] || [];
   const maxW = Math.max(1, ...h.map((e) => topW(e) || 0));
-  return `${header(esc(ex.name), { back: { name: 'history' }, sub: `${ex.day} · ${h.length} registros` })}
+  return `${header(esc(ex.name), { back: { name: 'history' }, sub: `${ex.day}${ex.archived ? ' · treino anterior' : ''} · ${h.length} registros` })}
     <p class="hint">Peso máximo de cada sessão. Semanas marcadas como “cópia” não foram registradas na planilha (valor repetido da semana anterior) e não contam pra sugestão.</p>
     <div class="hist">${[...h].reverse().map((e) => {
       const t = topW(e);
@@ -769,7 +783,7 @@ function vSettings() {
       </div>
       <button class="btn ghost danger" data-a="reset">Apagar tudo e recarregar dados iniciais</button>
     </section>
-    <p class="hint center">App de Treino · v1</p>`;
+    <p class="hint center">App de Treino · v2 · plano do Tiago (dez/2026)</p>`;
 }
 
 function render() {

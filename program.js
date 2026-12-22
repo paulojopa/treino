@@ -1,6 +1,59 @@
-// Plano de treino. "seed" = nome do exercício no seed_data.json (quando difere do nome usado no app).
-// inc = incremento sugerido quando bate o topo da faixa (kg). rest = descanso em segundos.
+// Plano de treino atual: passado pelo Tiago (personal) em dez/2026.
+// sets = séries de trabalho. reps = faixa [mín, máx]. rest = descanso em segundos.
+// inc = incremento sugerido quando bate o topo da faixa (kg).
+// warmup = reps de 1 série de aquecimento antes das séries de trabalho.
+// plan = texto do plano mostrado no app quando difere do padrão "séries × reps".
 window.PROGRAM = {
+  PEITO: {
+    subtitle: 'Peito · Ombro · Tríceps',
+    exercises: [
+      { id: 'supino-reto', name: 'Supino Reto', warmup: 20, sets: 3, reps: [8, 12], rest: 90, inc: 5, note: 'O Tiago escreveu "1x + 3x8-12", sem as reps da 1ª série. Usei 20, como nos outros treinos — ajuste se for diferente.' },
+      { id: 'cross-over-12', name: 'Cross Over', sets: 3, reps: [12, 12], plan: '3 × 12+12', rest: 60, inc: 2.5, note: '12 reps + 12 para baixo em cada série. Anote a carga e as 12 primeiras.' },
+      { id: 'supino-inclinado-unilateral', name: 'Supino Inclinado Unilateral + Simultâneo', sets: 4, reps: [12, 12], plan: '4 × 12 + falha', rest: 90, inc: 2, note: 'Unilateral mais simultâneo: 12 reps e depois até a falha.' },
+      { id: 'elevacao-lateral-drop', name: 'Elevação Lateral (drop)', sets: 4, reps: [10, 10], plan: '4 × 10+10', rest: 60, inc: 2, note: 'Drop: 10 reps, baixa a carga e faz mais 10. Anote a carga das 10 primeiras.' },
+      { id: 'triceps-testa-halter', name: 'Tríceps Testa - Halter Duplo', sets: 3, reps: [12, 12], rest: 60, inc: 2 },
+      { id: 'triceps-corda', name: 'Tríceps Corda - Cross', sets: 3, reps: [15, 15], rest: 60, inc: 2.5 },
+      { id: 'triceps-frances-unilateral', name: 'Tríceps Francês Unilateral - Cross', sets: 3, reps: [12, 12], rest: 60, inc: 2.5 },
+    ],
+  },
+  COSTAS: {
+    subtitle: 'Costas · Bíceps',
+    exercises: [
+      { id: 'pulley-aberto', name: 'Pulley Aberto', warmup: 20, sets: 3, reps: [10, 15], rest: 90, inc: 5 },
+      { id: 'pull-down', name: 'Pull Down - Cross', sets: 4, reps: [15, 15], rest: 60, inc: 2.5 },
+      { id: 'remada-baixa-fechada', name: 'Remada Baixa Fechada', sets: 4, reps: [8, 12], rest: 90, inc: 5 },
+      { id: 'peck-deck-inverso', name: 'Peck Deck Inverso (drop)', sets: 3, reps: [10, 10], plan: '3 × 10+10', rest: 60, inc: 5, note: 'Drop: 10 reps, baixa a carga e faz mais 10. Anote a carga das 10 primeiras.' },
+      { id: 'rosca-barra-w', name: 'Rosca Barra W', sets: 3, reps: [8, 12], rest: 60, inc: 2 },
+      { id: 'rosca-martelo', name: 'Rosca Martelo Alternada', sets: 3, reps: [12, 12], rest: 60, inc: 2 },
+      { id: 'rosca-inversa-cross', name: 'Rosca Inversa - Cross', sets: 3, reps: [12, 12], rest: 60, inc: 2.5 },
+    ],
+  },
+  PERNAS: {
+    subtitle: 'Quadríceps · Posterior · Panturrilha',
+    exercises: [
+      { id: 'agachamento-barra', name: 'Agachamento com Barra', warmup: 20, sets: 3, reps: [8, 12], rest: 120, inc: 5 },
+      { id: 'leg-press-45', name: 'Leg Press 45°', sets: 3, reps: [8, 12], rest: 120, inc: 10 },
+      { id: 'sapinho', name: 'Sapinho', sets: 4, reps: [20, 20], rest: 60, inc: 5 },
+      { id: 'flexora-deitada', name: 'Flexora Deitado', sets: 3, reps: [8, 12], rest: 90, inc: 5 },
+      { id: 'stiff-halter', name: 'Stiff com Halter', sets: 3, reps: [15, 15], rest: 90, inc: 2 },
+      { id: 'extensora-drop', name: 'Extensora (drop)', sets: 3, reps: [10, 10], plan: '3 × 10+10', rest: 90, inc: 5, note: 'Drop: 10 reps, baixa a carga e faz mais 10. Anote a carga das 10 primeiras.' },
+      { id: 'panturrilhas', name: 'Panturrilhas', sets: 4, reps: [20, 20], rest: 45, inc: 5 },
+    ],
+  },
+  OMBROS: {
+    subtitle: 'Ombros',
+    exercises: [
+      { id: 'desenvolvimento-halter', name: 'Desenvolvimento com Halter', sets: 3, reps: [12, 12], rest: 90, inc: 2 },
+      { id: 'elevacao-lateral-cross', name: 'Elevação Lateral - Cross', sets: 3, reps: [12, 12], rest: 60, inc: 2.5 },
+      { id: 'elevacao-frontal-inversa-cross', name: 'Elevação Frontal Inversa - Cross', sets: 3, reps: [12, 12], rest: 60, inc: 2.5 },
+      { id: 'crucifixo-inverso-cross', name: 'Crucifixo Inverso - Cross', sets: 3, reps: [10, 10], rest: 60, inc: 2.5 },
+      { id: 'remada-alta-barra-cross', name: 'Remada Alta com Barra - Cross', sets: 3, reps: [15, 15], rest: 60, inc: 2.5 },
+    ],
+  },
+};
+
+// Plano anterior (até dez/2026). Não aparece mais na tela de treino; fica só para o histórico e a planilha.
+window.ARCHIVE = {
   PULL: {
     subtitle: 'Costas · Bíceps',
     exercises: [

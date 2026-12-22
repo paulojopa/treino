@@ -71,8 +71,9 @@ const XLSX = (() => {
 
 function workbookSheets() {
   const series = [], sessions = [];
-  for (const day of DAYS) {
-    for (const ex of PROGRAM[day].exercises) {
+  for (const g of HIST_GROUPS) {
+    const day = g.day;
+    for (const ex of g.exercises) {
       if (ex.cardio) continue;
       for (const e of S.history[ex.id] || []) {
         const when = e.date ? { date: new Date(e.date), time: true } : null;

@@ -52,6 +52,7 @@ body.has-timer #app { padding-bottom: calc(var(--tabs-h) + var(--timer-h) + env(
   border-left: 6px solid var(--c); display: grid; gap: 2px; min-height: 104px;
 }
 .day:active { transform: scale(.985); }
+.day-peito { --c: var(--push); } .day-costas { --c: var(--pull); } .day-pernas { --c: var(--legs); } .day-ombros { --c: var(--upper); }
 .day-pull { --c: var(--pull); } .day-push { --c: var(--push); } .day-legs { --c: var(--legs); } .day-upper { --c: var(--upper); }
 .day-n { font-size: 28px; font-weight: 800; letter-spacing: .02em; color: var(--c); }
 .day-s { font-weight: 600; }
